@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes">
+  <title>Симулятор Миллиардера</title>
+  <style>
+    body{font-family:Arial,sans-serif;background:#111;color:#fff;padding:15px;margin:0}
+    button{padding:10px;margin:5px;border:none;border-radius:8px;background:#333;color:white;cursor:pointer;font-weight:bold;transition:0.2s}
+    button:hover{background:#555}
+    .card{background:#222;padding:10px;margin:10px 0;border-radius:10px}
+    .common{color:gray}.rare{color:deepskyblue}.legendary{color:gold}.secret{color:red}
+    input{padding:8px;border-radius:6px;border:1px solid #555;background:#222;color:white;margin-right:5px}
+    .promo-section{background:#1a1a1a;padding:10px;border-radius:10px;margin:10px 0}
+    .overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;z-index:1000;overflow-y:auto;padding:20px}
+    .promo-drop{background:#1a1a1a;border:2px solid gold;padding:20px;border-radius:15px;text-align:center;max-width:450px;width:100%;max-height:80vh;overflow-y:auto}
+    .promo-drop h3{margin-top:0}
+    .promo-drop .promo-list{max-height:300px;overflow-y:auto;text-align:left;margin:15px 0}
+    .promo-drop .promo-item{padding:10px;margin:5px 0;background:#222;border-radius:8px;cursor:pointer;transition:0.2s}
+    .promo-drop .promo-item:hover{background:#333}
+    .promo-drop .promo-item.used{opacity:0.4;cursor:not-allowed}
+    .promo-drop button{padding:12px 25px;font-size:16px;margin:5px;border-radius:8px}
+    .promo-drop .close-btn{background:#555;color:white}
+    .promo-drop .activate-all-btn{background:#4CAF50;color:white;font-weight:bold}
+    .badge{display:inline-block;padding:3px 8px;border-radius:4px;font-size:12px;margin-left:8px}
+    .badge-common{background:gray}.badge-rare{background:deepskyblue}.badge-legendary{background:gold;color:black}.badge-secret{background:red}
+    .reward-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.9);display:flex;align-items:center;justify-content:center;z-index:2000;padding:20px}
+    .reward-box{background:#1a1a1a;border:2px solid gold;padding:25px;border-radius:15px;text-align:center;max-width:500px;width:100%;max-height:80vh;overflow-y:auto}
+    .reward-box h3{margin-top:0;font-size:24px}
+    .reward-item{background:#222;padding:10px;margin:8px 0;border-radius:8px;text-align:left;font-size:16px}
+    .reward-item.money{border-left:4px solid gold}.reward-item.business{border-left:4px solid deepskyblue}.reward-item.item{border-left:4px solid #4CAF50}.reward-item.secret{border-left:4px solid red}
+    .reward-total{font-size:20px;font-weight:bold;color:gold;margin:15px 0}
+    .reward-box .close-btn{background:gold;color:black;font-size:18px;padding:12px 30px;margin-top:15px}
+    .sell-info{color:#ff6b6b;font-size:12px;margin-top:5px}
+    ul{list-style:none;padding-left:10px}li{margin:5px 0}
+    h2{border-bottom:1px solid #444;padding-bottom:5px}
+    .nav-catalog{display:flex;flex-wrap:wrap;gap:8px;margin:15px 0;background:#1a1a1a;padding:10px;border-radius:10px}
+    .nav-btn{background:#333;color:white;border:none;padding:10px 15px;border-radius:8px;cursor:pointer;font-weight:bold;transition:0.2s}
+    .nav-btn:hover{background:#444}
+    .nav-btn.secret-nav{border:2px solid red}
+    .catalog-content{display:none}
+    .catalog-content.active{display:block}
+  </style>
+</head>
+<body>
+<h1>Симулятор Миллиардера</h1>
+<h2>Баланс: <span id="money">0</span> ₽</h2>
+<button onclick="work()">Работать</button>
+<button onclick="saveGame()">Сохранить</button>
+<button onclick="resetGame()">Сброс</button>
+<div class="promo-section"><input id="promoInput" placeholder="Введите промокод"><button onclick="activatePromo()">Активировать</button></div>
+<div id="overlayContainer"></div>
+<div class="nav-catalog" id="navCatalog">
+  <button class="nav-btn" data-catalog="businesses" onclick="showCatalog('businesses')">Бизнесы</button>
+  <button class="nav-btn" data-catalog="phones" onclick="showCatalog('phones')">Телефоны</button>
+  <button class="nav-btn" data-catalog="cars" onclick="showCatalog('cars')">Автомобили</button>
+  <button class="nav-btn" data-catalog="estates" onclick="showCatalog('estates')">Недвижимость</button>
+  <button class="nav-btn" data-catalog="inventory" onclick="showCatalog('inventory')">Инвентарь</button>
+  <button class="nav-btn" data-catalog="market" onclick="showCatalog('market')">Рынок</button>
+</div>
+<div id="catalogBusinesses" class="catalog-content active"></div>
+<div id="catalogPhones" class="catalog-content"></div>
+<div id="catalogCars" class="catalog-content"></div>
+<div id="catalogEstates" class="catalog-content"></div>
+<div id="catalogInventory" class="catalog-content"><ul id="inventoryList"></ul></div>
+<div id="catalogMarket" class="catalog-content"></div>
+
+<script>
+// ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ
+let money=0,inventory=[],usedPromos=[],unlockedCatalogs=[],businessesOwned={},totalSpent=0,pendingPromos=[],currentCatalog='businesses',generatedPromos=[],promoIndex=0;
+const SELL_COMMISSION=0.5;
+
+function loadGame(){
+  const s=localStorage.getItem("money");
+  if(s!==null){
+    money=Number(s);inventory=JSON.parse(localStorage.getItem("inventory")||"[]");
+    usedPromos=JSON.parse(localStorage.getItem("usedPromos")||"[]");
+    unlockedCatalogs=JSON.parse(localStorage.getItem("unlockedCatalogs")||"[]");
+    businessesOwned=JSON.parse(localStorage.getItem("businessesOwned")||"{}");
+    totalSpent=Number(localStorage.getItem("totalSpent")||0);
+    pendingPromos=JSON.parse(localStorage.getItem("pendingPromos")||"[]");
+    generatedPromos=JSON.parse(localStorage.getItem("generatedPromos")||"[]");
+    promoIndex=Number(localStorage.getItem("promoIndex")||0);
+  }
+}
+loadGame();
+
+// РАСШИРЕННЫЕ СПИСКИ БИЗНЕСОВ - РЕАЛЬНЫЕ КОМПАНИИ
+const businessList=[
+  // Малый бизнес
+  ["Кофейня",25000],["Пекарня",35000],["Магазин продуктов",45000],["Кафе",50000],["Шаурмичная",55000],
+  ["Автомойка",70000],["Парикмахерская",80000],["Магазин одежды",100000],["Ресторан",150000],
+  ["Супермаркет",250000],["Автосалон",400000],["Отель",500000],["Склад",600000],
+  ["Логистическая компания",800000],["Строительная фирма",1000000],["IT-стартап",1200000],
+  ["Завод мебели",1500000],["Металлургический завод",2000000],["АЗС",3000000],["Сеть АЗС",5000000],
+  ["НПЗ",15000000],["Фармацевтическая компания",35000000],["Судостроительный завод",45000000],
+  ["Алмазный рудник",65000000],["Золотой прииск",55000000],["Казино",75000000],
+  ["Сеть кинотеатров",40000000],["Водочный завод",30000000],["Пивоваренный завод",25000000],
+  ["Винодельня",20000000],["Молочная ферма",15000000],["Птицефабрика",18000000],
+  ["Кондитерская фабрика",28000000],["Типография",12000000],["Рекламное агентство",16000000],
+  ["Ювелирная мастерская",35000000],["Оружейный завод",70000000],["Аэропорт",90000000],
+  ["Морской порт",65000000],["Страховая компания",55000000],["Пенсионный фонд",45000000],
+  ["Химический завод",42000000],["Электростанция",80000000],["Ветряная ферма",35000000],
+  ["Солнечная электростанция",40000000],["Завод по производству Шахедов",50000000],
+  
+  // РЕАЛЬНЫЕ КОМПАНИИ - Технологические гиганты
+  ["Google (Alphabet)",500000000],["Apple Inc.",600000000],["Microsoft",550000000],
+  ["Amazon",700000000],["Meta (Facebook)",450000000],["Tesla",400000000],
+  ["NVIDIA",350000000],["Samsung Electronics",380000000],["Intel",200000000],
+  ["AMD",150000000],["IBM",180000000],["Oracle",160000000],["Cisco",140000000],
+  ["Adobe",130000000],["Salesforce",170000000],["Uber",120000000],["Airbnb",100000000],
+  ["Netflix",200000000],["Spotify",90000000],["Twitter (X)",80000000],["Snapchat",70000000],
+  ["TikTok (ByteDance)",300000000],["Zoom",85000000],["Shopify",110000000],
+  ["PayPal",180000000],["Stripe",160000000],["Square (Block)",140000000],
+  
+  // Российские компании
+  ["Яндекс",250000000],["VK (ВКонтакте)",120000000],["Сбер",350000000],["Газпром",500000000],
+  ["Роснефть",400000000],["Лукойл",300000000],["Татнефть",200000000],["Норникель",280000000],
+  ["Сургутнефтегаз",180000000],["Новатэк",220000000],["Магнит",150000000],["X5 Group",160000000],
+  ["МТС",140000000],["Билайн",100000000],["Мегафон",130000000],["Т-Банк",120000000],
+  ["Ozon",95000000],["Wildberries",200000000],["Авито",110000000],["1С",90000000],
+  ["Касперский",85000000],["Ростех",350000000],["Росатом",400000000],["РЖД",450000000],
+  ["Аэрофлот",120000000],["Почта России",100000000],
+  
+  // Мировые бренды
+  ["Toyota",350000000],["Volkswagen",300000000],["Mercedes-Benz",320000000],["BMW",280000000],
+  ["Coca-Cola",250000000],["PepsiCo",220000000],["McDonald's",200000000],["Starbucks",150000000],
+  ["Nike",180000000],["Adidas",140000000],["Louis Vuitton (LVMH)",400000000],["Hermès",300000000],
+  ["Gucci",200000000],["Prada",150000000],["Rolex",180000000],["Disney",350000000],
+  ["Sony",250000000],["Nintendo",200000000],["Electronic Arts",120000000],["Ubisoft",80000000],
+  ["Epic Games",100000000],["Valve",95000000],["Rockstar Games",110000000],
+  ["SpaceX",500000000],["Blue Origin",200000000],["Virgin Galactic",150000000],
+  ["Pfizer",250000000],["Johnson & Johnson",280000000],["Roche",220000000],
+  ["Boeing",300000000],["Airbus",320000000],["Lockheed Martin",280000000],
+  ["ExxonMobil",350000000],["Chevron",300000000],["Shell",320000000],["BP",250000000],
+  ["Walmart",400000000],["Costco",250000000],["IKEA",200000000],["Zara (Inditex)",180000000],
+  ["H&M",120000000],["Unilever",220000000],["Procter & Gamble",250000000],
+  ["Visa",350000000],["Mastercard",320000000],["American Express",200000000],
+  ["Goldman Sachs",250000000],["Morgan Stanley",220000000],["JPMorgan Chase",400000000],
+  ["Berkshire Hathaway",600000000],["BlackRock",350000000],["Vanguard",300000000]
+];
+
+// РАСШИРЕННЫЕ ТЕЛЕФОНЫ
+const phones=[
+  ["iPhone 15",95000],["iPhone 15 Pro",125000],["iPhone 15 Pro Max",155000],
+  ["iPhone 16",110000],["iPhone 16 Pro",145000],["iPhone 16 Pro Max",175000],
+  ["iPhone 17",130000],["iPhone 17 Pro",190000],["iPhone 17 Pro Max",220000],
+  ["iPhone SE 4",65000],
+  ["Samsung Galaxy S24",95000],["Samsung Galaxy S24 Ultra",145000],["Samsung Galaxy S25",110000],
+  ["Samsung Galaxy S25 Ultra",165000],["Samsung Galaxy Z Flip 6",120000],["Samsung Galaxy Z Fold 6",190000],
+  ["Samsung Galaxy Z Fold 7",220000],["Samsung Galaxy A55",45000],["Samsung Galaxy A75",65000],
+  ["Xiaomi 14",80000],["Xiaomi 14 Ultra",120000],["Xiaomi 15",95000],["Xiaomi 15 Ultra",140000],
+  ["Xiaomi 16 Pro",160000],["Xiaomi Mix 5",140000],
+  ["Google Pixel 8",75000],["Google Pixel 8 Pro",105000],["Google Pixel 9",100000],
+  ["Google Pixel 9 Pro",130000],["Google Pixel 10",150000],["Google Pixel Fold",180000],
+  ["OnePlus 12",80000],["OnePlus 13",100000],["OnePlus 14",130000],["OnePlus Open",160000],
+  ["Huawei P60 Pro",85000],["Huawei Mate 60 Pro",110000],["Huawei Pura 70 Ultra",140000],
+  ["Huawei Mate 70 Pro",170000],["Huawei Mate X5",200000],
+  ["Honor Magic 6 Pro",95000],["Honor Magic 7 Pro",130000],["Honor V3",160000],
+  ["Oppo Find X7",90000],["Oppo Find X8",120000],["Oppo Find N3",150000],
+  ["Vivo X100 Pro",85000],["Vivo X200 Pro",110000],["Vivo X Fold 3",150000],
+  ["ASUS ROG Phone 8",110000],["ASUS ROG Phone 9",140000],["ASUS ROG Phone 10",170000],
+  ["Sony Xperia 1 VI",120000],["Sony Xperia 5 VI",90000],
+  ["Nothing Phone 2",65000],["Nothing Phone 3",90000],["Nothing Phone 3 Pro",120000],
+  ["Realme GT5 Pro",65000],["Realme GT7 Pro",85000],
+  ["Poco F6 Pro",55000],["Poco F7 Ultra",85000],["Poco X7 Pro",50000],
+  ["Motorola Edge 50 Pro",70000],["Motorola Razr 50 Ultra",110000],
+  ["Nokia XR30",55000],["CAT S75",65000]
+];
+
+// РАСШИРЕННЫЕ МАШИНЫ
+const cars=[
+  ["Toyota Camry",3500000],["Toyota Corolla",2400000],["Toyota RAV4",3800000],
+  ["Toyota Highlander",5500000],["Toyota Land Cruiser 300",8500000],["Toyota Supra",7500000],
+  ["Toyota GR Yaris",5500000],["Toyota Alphard",9000000],["Toyota Hilux",4500000],
+  ["BMW 320i",4500000],["BMW 330i",5500000],["BMW M3",11000000],["BMW M4",12500000],
+  ["BMW M5",15000000],["BMW M8",18000000],["BMW X3",6500000],["BMW X5",8500000],
+  ["BMW X6",10500000],["BMW X7",13000000],["BMW XM",18000000],["BMW i4",7500000],["BMW iX",12000000],
+  ["Mercedes C200",5000000],["Mercedes C63 AMG",12000000],["Mercedes E200",6500000],
+  ["Mercedes E63 AMG",14000000],["Mercedes S500",16000000],["Mercedes G63 AMG",22000000],
+  ["Mercedes GLS",12000000],["Mercedes AMG GT",18000000],["Mercedes EQS",17000000],
+  ["Audi A4",4000000],["Audi A6",6000000],["Audi A8",11000000],["Audi Q5",5500000],
+  ["Audi Q7",7500000],["Audi Q8",9500000],["Audi RS6",14000000],["Audi RS7",16000000],
+  ["Audi R8",22000000],["Audi e-tron GT",15000000],
+  ["Porsche Macan",8500000],["Porsche Cayenne",11000000],["Porsche Panamera",14000000],
+  ["Porsche 911",18000000],["Porsche Taycan",16000000],["Porsche 911 Turbo",25000000],
+  ["Lamborghini Huracan",28000000],["Lamborghini Revuelto",45000000],["Lamborghini Urus",35000000],
+  ["Ferrari Roma",30000000],["Ferrari 296 GTB",38000000],["Ferrari SF90",55000000],
+  ["Ferrari Purosangue",45000000],["Ferrari F8 Tributo",42000000],
+  ["Bugatti Chiron",180000000],["Bugatti Tourbillon",250000000],["Bugatti Bolide",350000000],
+  ["Rolls-Royce Ghost",35000000],["Rolls-Royce Phantom",55000000],["Rolls-Royce Cullinan",45000000],
+  ["Rolls-Royce Spectre",50000000],
+  ["Bentley Bentayga",28000000],["Bentley Flying Spur",32000000],["Bentley Continental GT",35000000],
+  ["McLaren 720S",35000000],["McLaren Artura",28000000],["McLaren 750S",40000000],
+  ["Maserati MC20",30000000],["Maserati Levante",12000000],["Maserati Grecale",8500000],
+  ["Aston Martin DB12",35000000],["Aston Martin Vantage",25000000],["Aston Martin Valkyrie",300000000],
+  ["Tesla Model 3",5500000],["Tesla Model Y",6500000],["Tesla Model S",12000000],
+  ["Tesla Model X",14000000],["Tesla Cybertruck",10000000],["Tesla Roadster",25000000],
+  ["Lexus ES",5000000],["Lexus RX",6500000],["Lexus LX600",12000000],["Lexus LC500",14000000],
+  ["Jaguar F-Type",12000000],["Jaguar I-Pace",9000000],
+  ["Land Rover Defender",10000000],["Land Rover Range Rover",18000000],["Land Rover Discovery",12000000],
+  ["Cadillac Escalade",12000000],["Cadillac Lyriq",8500000],
+  ["Genesis G80",6500000],["Genesis GV80",8500000],["Genesis G90",10000000],
+  ["Nissan GT-R",12000000],["Nissan Patrol",7000000],["Nissan Z",5500000],
+  ["Honda Civic",2800000],["Honda Accord",3500000],["Honda Pilot",5500000],
+  ["Kia K5",2800000],["Kia EV6",5500000],["Kia EV9",7500000],
+  ["Hyundai Sonata",2600000],["Hyundai Ioniq 5",5000000],["Hyundai Ioniq 6",6000000],
+  ["Volkswagen Passat",3000000],["Volkswagen Tiguan",3800000],["Volkswagen Touareg",7500000],
+  ["Chevrolet Camaro",6500000],["Chevrolet Corvette",14000000],["Chevrolet Tahoe",8000000],
+  ["Dodge Charger",7000000],["Dodge Challenger",8500000],
+  ["Polestar 2",6000000],["Polestar 3",8500000],["Polestar 4",9500000],
+  ["BYD Han",4500000],["BYD Seal",5500000],["BYD Yangwang U8",12000000],
+  ["NIO ET7",8000000],["NIO EL8",9500000],
+  ["Li Auto L9",7500000],["Li Auto Mega",8500000],
+  ["Xpeng G9",6500000],["Xpeng X9",7500000],
+  ["Zeekr 001",6000000],["Zeekr 009",8500000],
+  ["Avatr 12",7000000],["Avatr 11",6500000]
+];
+
+// РАСШИРЕННАЯ НЕДВИЖИМОСТЬ
+const estates=[
+  ["Студия 25 м²",3000000],["Квартира 40 м²",6000000],["Квартира 60 м²",9000000],
+  ["Квартира 90 м²",12000000],["Квартира 120 м²",18000000],["Пентхаус 180 м²",30000000],
+  ["Пентхаус 250 м²",45000000],["Пентхаус 400 м²",80000000],
+  ["Дом 120 м²",15000000],["Дом 180 м²",22000000],["Дом 250 м²",35000000],
+  ["Коттедж 250 м²",40000000],["Коттедж 400 м²",65000000],["Особняк 450 м²",80000000],
+  ["Особняк 700 м²",120000000],["Вилла 700 м²",90000000],["Вилла 1000 м²",150000000],
+  ["Замок 1200 м²",250000000],["Замок 2000 м²",400000000],
+  ["Небоскреб (50 этажей)",500000000],["Небоскреб (100 этажей)",1000000000],
+  ["Бизнес-центр",350000000],["Торговый центр",400000000],["Отель 5 звёзд",450000000],
+  ["Остров в Тихом океане",750000000],["Остров в Карибском море",900000000],
+  ["Частный остров с вулканом",1200000000],
+  ["Яхта 50м",150000000],["Яхта 100м",350000000],["Мегаяхта 200м",800000000],
+  ["Частный самолет Gulfstream G700",350000000],["Частный самолет Bombardier Global 8000",400000000],
+  ["Частный Boeing 787",800000000],["Частный Airbus A380",1200000000],
+  ["Вертолет Airbus H160",50000000],["Вертолет Bell 525",60000000],
+  ["Подводная лодка",150000000],["Подводная лодка с бассейном",300000000],
+  ["Космическая станция (частная)",5000000000],["Лунная база",10000000000],
+  ["Бункер класса люкс",100000000],["Подземный город",500000000],
+  ["Апартаменты в Дубае (Burj Khalifa)",80000000],["Вилла на Мальдивах",60000000],
+  ["Шале в Швейцарских Альпах",70000000],["Поместье в Англии",90000000],
+  ["Ранчо в Техасе",50000000],["Виноградник в Тоскане",65000000]
+];
+
+// СЕКРЕТНЫЙ РЫНОК - МЕМНЫЕ ПРЕДМЕТЫ + РЕАЛЬНЫЕ
+const secretMarket={
+  "БПЛА":300000000,"Жигули Мелстроя":500000000,"УМАР":700000000,"АКИМ":700000000,
+  "ТУН ТУН ТУН САХУР":999999999,"ШАХЕД":1500000000,
+  "МЕЛСТРОЙ ХАМАМ":800000000,"НЕГРЫ НЕГРЫ":600000000,
+  "НЯМ НЯМ У МАЛЬЧИК":500000000,"АКИМЧИК":750000000,
+  "ОМАГАД МАЛЬЧИК":900000000,"БОМБАРДИРЫ КРОКОДИЛЬИ":650000000,
+  "ГУСИНИ ШИМПАНТИНЕ":550000000,"ЖАРИНИНИ АКИМИНИ":850000000,
+  "УМАРИНИ ЗАРИНИНИ":950000000,"ПЕРИБО НАНИНЕ":700000000,
+  "ААААА ВЫ ЧТО ТУТ ДЕЛАЕТЕ":450000000,"СЮРПРИЗ МАЗАФАКА":500000000,
+  "МАЙНКРАФТ БОГ":600000000,"ЧИТЕР 3000":400000000,
+  "БАБУШКА В КЕДАХ":350000000,"ДЕД МОРОЗ С ПУЛЕМЁТОМ":550000000,
+  "ПИНГВИН УБИЙЦА":450000000,"КАПИБАРА БОСС":500000000,
+  "ЛЯГУШКА ПУТЕШЕСТВЕННИЦА":400000000,"КОТ В САПОГАХ 2.0":350000000,
+  "СОБАКА СУТУЛАЯ":300000000,"ХЛОПОК ОДИН":250000000,"БАВОВНА ПРИЛЕТЕЛА":280000000,
+  "Золотой iPhone 16 Pro Max с бриллиантами":50000000,
+  "Эксклюзивный Bugatti La Voiture Noire":500000000,
+  "Реактивный ранец":80000000,"Летающий автомобиль":120000000,
+  "Робот-дворецкий Tesla Bot":45000000,"Домашний динозавр (клон)":200000000
+};
+
+const phonePrices=Object.fromEntries(phones),carPrices=Object.fromEntries(cars);
+const estatePrices=Object.fromEntries(estates),businessPrices=Object.fromEntries(businessList);
+
+// ГЕНЕРАТОР БЕСКОНЕЧНЫХ ПРОМОКОДОВ
+const memes=["ХАМАМ","НЕГР","НЯМНЯМ","АКИМ","УМАР","ЖАРИНИНИ","БОМБАРДИР","ГУСИНИ","ПЕРИБО","НАНИНЕ","ШИМПАНТИНЕ","ЗАРИНИНИ","МАЛЬЧИК","МЕЛСТРОЙ","ШАХЕД","БПЛА","БАВОВНА","ХЛОПОК","САХУР","ТУНТУН","ОМАГАД","СЮРПРИЗ","МАЗАФАКА","ЧИТЕР","БАБУШКА","ДЕДМОРОЗ","ПИНГВИН","КАПИБАРА","ЛЯГУШКА","КОТ","СОБАКА","КРОКОДИЛ","ГУСЬ","ДРАКОН","ФЕНИКС","ЛЕВ","ТИГР","МЕДВЕДЬ","ВОЛК","ЛИСА","ЗАЯЦ","БЕЛКА","ЁЖИК","СОВА","ОРЁЛ","ЯСТРЕБ","АКУЛА","КИТ","ДЕЛЬФИН","ОСЬМИНОГ","БОГ","ДЬЯВОЛ","АНГЕЛ","ЗОМБИ","ВАМПИР","ОБОРОТЕНЬ","ПРИЗРАК","ГНОМ","ЭЛЬФ","ОРК","ТРОЛЛЬ","ГОБЛИН","ВЕДЬМА","МАГ","РЫЦАРЬ","ПРИНЦЕССА","КОРОЛЬ","ИМПЕРАТОР","ФАРАОН","ГЛАДИАТОР","СПАРТАНЕЦ","НИНДЗЯ","САМУРАЙ","ПИРАТ","КОВБОЙ","АСТРОНАВТ","РОБОТ","КИБОРГ","МУТАНТ","СУПЕРГЕРОЙ","ЗЛОДЕЙ","ШПИОН","ДЕТЕКТИВ","ДОКТОР","УЧЁНЫЙ","ИНЖЕНЕР","ХАКЕР","ГЕЙМЕР","СТРИМЕР","БЛОГЕР","ТИКТОКЕР","МЕМОЛОГ","КРИНЖ","РОФЛ","ЛОЛ","КЕК","ЧЕБУРЕК","ШАУРМА","БОРЩ","ПЕЛЬМЕНИ","БЛИНЫ","ИКРА","ВОДКА","БАЛАЛАЙКА","МЕДВЕДЬ","БАЛАЛАЙКА","ГАРМОШКА","САМОВАР","ВАЛЕНКИ","УШАНКА","БАБА ЯГА","КОЩЕЙ","ЛЕШИЙ","ВОДЯНОЙ","ДОМОВОЙ","РУСАЛКА","БОГАТЫРЬ","ЦАРЬ","БОЯРИН","КАЗАК","ГУСАР","ДЕКАБРИСТ","ПИОНЕР","КОМСОМОЛЕЦ","ПАРТИЗАН","РАЗВЕДЧИК","КОСМОНАВТ","ОЛИМПИЕЦ"];
+
+function generateRandomPromo(){
+  const r=Math.random();
+  const m1=memes[Math.floor(Math.random()*memes.length)];
+  const m2=memes[Math.floor(Math.random()*memes.length)];
+  const m3=memes[Math.floor(Math.random()*memes.length)];
+  promoIndex++;
+  let code,desc,action,rarity;
+  
+  if(r<0.55){
+    rarity="common";
+    const r2=Math.random();
+    if(r2<0.35){
+      const mm=Math.floor(Math.random()*45000000)+5000000;
+      code=`${m1}_${m2}_${promoIndex}`;
+      desc=`${mm.toLocaleString("ru-RU")} ₽`;
+      action=()=>{money+=mm;};
+    }else if(r2<0.7){
+      const b=businessList[Math.floor(Math.random()*businessList.length)];
+      const c=Math.floor(Math.random()*5)+1;
+      code=`${m1}_${b[0].replace(/[^A-Za-zА-Яа-я0-9]/g,'').substring(0,10)}_${promoIndex}`;
+      desc=`${b[0]} x${c}`;
+      action=()=>{addBusiness(b[0],c);};
+    }else{
+      const allItems=[...phones.map(p=>p[0]),...cars.map(c=>c[0]),...estates.map(e=>e[0])];
+      const item=allItems[Math.floor(Math.random()*allItems.length)];
+      code=`${m1}_${m3}_ITEM_${promoIndex}`;
+      desc=item;
+      action=()=>{inventory.push(item);};
+    }
+  }else if(r<0.80){
+    rarity="rare";
+    const mm=Math.floor(Math.random()*250000000)+50000000;
+    const b=businessList[Math.floor(Math.random()*businessList.length)];
+    code=`RARE_${m1}_${m2}_${promoIndex}`;
+    desc=`${mm.toLocaleString("ru-RU")} ₽ + ${b[0]}`;
+    action=()=>{money+=mm;addBusiness(b[0],1);};
+  }else if(r<0.95){
+    rarity="legendary";
+    const mm=Math.floor(Math.random()*700000000)+300000000;
+    const items=[];
+    for(let j=0;j<3;j++)items.push([...cars.map(c=>c[0]),...estates.map(e=>e[0])][Math.floor(Math.random()*(cars.length+estates.length))]);
+    code=`LEGEND_${m1}_${m2}_${m3}_${promoIndex}`;
+    desc=`${mm.toLocaleString("ru-RU")} ₽ + ${items.join(", ")}`;
+    action=()=>{money+=mm;items.forEach(it=>inventory.push(it));};
+  }else{
+    rarity="secret";
+    const secretItems=Object.keys(secretMarket);
+    const item=secretItems[Math.floor(Math.random()*secretItems.length)];
+    const price=secretMarket[item];
+    const catName=`Каталог ${m1} ${m2}`;
+    code=`SECRET_${m1}_${m2}_${promoIndex}`;
+    desc=`Открыт каталог: ${item} за ${price.toLocaleString("ru-RU")}`;
+    action=()=>{unlockSecretCatalog(catName,item,price);};
+  }
+  
+  const promo={code,rarity,description:desc,action};
+  generatedPromos.push(promo);
+  return promo;
+}
+
+function getPromo(code){
+  // Ищем в сгенерированных
+  let p=generatedPromos.find(pr=>pr.code===code);
+  if(p)return p;
+  // Если нет - генерируем новый
+  return generateRandomPromo();
+}
+
+function unlockSecretCatalog(name,item,price){
+  if(!unlockedCatalogs.includes(name)){
+    unlockedCatalogs.push(name);
+    window._secretCatalogItem=item;
+    window._secretCatalogPrice=price;
+    updateNavigation();
+  }
+}
+
+function addBusiness(name,count){
+  if(!businessesOwned[name])businessesOwned[name]=0;
+  businessesOwned[name]+=count;
+  for(let i=0;i<count;i++)inventory.push(name);
+}
+
+// НАВИГАЦИЯ
+function showCatalog(name){
+  currentCatalog=name;
+  document.querySelectorAll('.catalog-content').forEach(e=>e.classList.remove('active'));
+  const m={'businesses':'catalogBusinesses','phones':'catalogPhones','cars':'catalogCars','estates':'catalogEstates','inventory':'catalogInventory','market':'catalogMarket'};
+  document.getElementById(m[name]).classList.add('active');
+  if(name==='businesses')buildBusinesses();
+  if(name==='inventory')buildInventoryView();
+  if(name==='market')buildMarketView();
+}
+function updateNavigation(){
+  const nav=document.getElementById('navCatalog');
+  nav.querySelectorAll('.secret-nav').forEach(b=>b.remove());
+  unlockedCatalogs.forEach(cat=>{
+    if(!nav.querySelector(`[data-catalog="${cat}"]`)){
+      const btn=document.createElement('button');
+      btn.className='nav-btn secret-nav';
+      btn.setAttribute('data-catalog',cat);
+      btn.textContent=cat;
+      btn.onclick=()=>showSecretCatalog(cat);
+      nav.appendChild(btn);
+    }
+  });
+}
+function showSecretCatalog(name){
+  document.querySelectorAll('.catalog-content').forEach(e=>e.classList.remove('active'));
+  const div=document.getElementById('catalogBusinesses');
+  div.innerHTML='';div.classList.add('active');
+  const item=window._secretCatalogItem,price=window._secretCatalogPrice;
+  if(item&&price)div.innerHTML=`<div class="card secret"><h3>${item} (Секретный)</h3><p>Стоимость: ${price.toLocaleString("ru-RU")}</p><button onclick="buySecretItem('${item}',${price},'${name}')">Купить</button></div>`;
+}
+function buySecretItem(item,price,cat){
+  if(money<price)return alert("Недостаточно денег!");
+  money-=price;inventory.push(item);
+  unlockedCatalogs=unlockedCatalogs.filter(c=>c!==cat);
+  totalSpent+=price;checkPromoDrop();updateNavigation();buildBusinesses();update();
+}
+
+// ПОСТРОЕНИЕ КАТАЛОГОВ
+function buildBusinesses(){
+  const div=document.getElementById('catalogBusinesses');
+  div.innerHTML='<h3>Бизнесы</h3>';
+  businessList.forEach(b=>{
+    const owned=businessesOwned[b[0]]||0;
+    const card=document.createElement('div');card.className='card';
+    card.innerHTML=`<h3>${b[0]} ${owned>0?`(x${owned})`:''}</h3><p>Доход: ${b[1].toLocaleString("ru-RU")}/мин</p><p>Стоимость: ${b[1].toLocaleString("ru-RU")}</p><button onclick="buyBusiness('${b[0]}')">Купить</button>${owned>0?`<button onclick="sellBusiness('${b[0]}')" style="background:#622;">Продать (${Math.floor(b[1]*SELL_COMMISSION).toLocaleString("ru-RU")})</button>`:''}`;
+    div.appendChild(card);
+  });
+}
+function buildPhones(){
+  const div=document.getElementById('catalogPhones');
+  div.innerHTML='<h3>Телефоны</h3>';
+  phones.forEach(p=>{
+    const card=document.createElement('div');card.className='card';
+    card.innerHTML=`<span>${p[0]}</span><span style="float:right;">${p[1].toLocaleString("ru-RU")}</span><button onclick="buyItem('${p[0]}',${p[1]})">Купить</button>`;
+    div.appendChild(card);
+  });
+}
+function buildCars(){
+  const div=document.getElementById('catalogCars');
+  div.innerHTML='<h3>Автомобили</h3>';
+  cars.forEach(c=>{
+    const card=document.createElement('div');card.className='card';
+    card.innerHTML=`<span>${c[0]}</span><span style="float:right;">${c[1].toLocaleString("ru-RU")}</span><button onclick="buyItem('${c[0]}',${c[1]})">Купить</button>`;
+    div.appendChild(card);
+  });
+}
+function buildEstates(){
+  const div=document.getElementById('catalogEstates');
+  div.innerHTML='<h3>Недвижимость</h3>';
+  estates.forEach(e=>{
+    const card=document.createElement('div');card.className='card';
+    card.innerHTML=`<h3>${e[0]}</h3><p>${e[1].toLocaleString("ru-RU")}</p><button onclick="buyItem('${e[0]}',${e[1]})">Купить</button>`;
+    div.appendChild(card);
+  });
+}
+function buildInventoryView(){
+  const ul=document.getElementById('inventoryList');ul.innerHTML='';
+  inventory.forEach((item,index)=>{
+    const li=document.createElement('li');
+    let rc='';if(secretMarket[item])rc=item.includes("ТУН ТУН")||item==="ШАХЕД"?'legendary':'secret';
+    let price=1000000;
+    if(secretMarket[item])price=secretMarket[item];
+    else if(phonePrices[item])price=phonePrices[item];
+    else if(carPrices[item])price=carPrices[item];
+    else if(estatePrices[item])price=estatePrices[item];
+    else if(businessPrices[item])price=businessPrices[item];
+    const sp=Math.floor(price*SELL_COMMISSION);
+    li.innerHTML=`<span class="${rc}">${item}</span> (${price.toLocaleString("ru-RU")}) <button onclick="sellItem(${index})">Продать за ${sp.toLocaleString("ru-RU")}</button><div class="sell-info">Комиссия ${(1-SELL_COMMISSION)*100}%</div>`;
+    ul.appendChild(li);
+  });
+}
+function buildMarketView(){
+  const div=document.getElementById('catalogMarket');
+  div.innerHTML='<h3>Рынок</h3>';
+  Object.keys(secretMarket).forEach(item=>{
+    const card=document.createElement('div');card.className='card secret';
+    card.innerHTML=`<h3>${item}</h3><p>Стоимость: ${secretMarket[item].toLocaleString("ru-RU")}</p><p>В наличии: ${inventory.filter(x=>x===item).length} шт.</p>`;
+    div.appendChild(card);
+  });
+}
+
+// ОСНОВНЫЕ ФУНКЦИИ
+let moneyBefore=0,invBefore=[],busBefore={};
+function snapshot(){moneyBefore=money;invBefore=[...inventory];busBefore=JSON.parse(JSON.stringify(businessesOwned));}
+function getRewards(){
+  const rewards=[];
+  const mg=money-moneyBefore;if(mg>0)rewards.push({type:'money',text:`+${mg.toLocaleString("ru-RU")} ₽`});
+  const ni={};inventory.forEach(i=>{const cb=invBefore.filter(x=>x===i).length,cn=inventory.filter(x=>x===i).length,d=cn-cb;if(d>0&&!ni[i])ni[i]=d;});
+  for(const[it,c]of Object.entries(ni))rewards.push({type:secretMarket[it]?'secret':'item',text:`${it}${c>1?` x${c}`:''}`});
+  for(const[b,c]of Object.entries(businessesOwned)){const cb=busBefore[b]||0,d=c-cb;if(d>0)rewards.push({type:'business',text:`${b}${d>1?` x${d}`:''}`});}
+  return rewards;
+}
+function showReward(code,rarity){
+  const rewards=getRewards();if(!rewards.length)return;
+  const cm={common:'gray',rare:'deepskyblue',legendary:'gold',secret:'red'},color=cm[rarity]||'white';
+  const rh=rewards.map(r=>{const tc=r.type==='money'?'money':r.type==='business'?'business':r.type==='secret'?'secret':'item',em=r.type==='money'?'💰':r.type==='business'?'🏢':r.type==='secret'?'🔴':'🎁';return`<div class="reward-item ${tc}">${em} ${r.text}</div>`;}).join('');
+  const tm=money-moneyBefore,ti=rewards.filter(r=>r.type!=='money').length;
+  let sh='';if(tm>0)sh+=`💰 +${tm.toLocaleString("ru-RU")} ₽`;if(ti>0)sh+=(sh?' | ':'')+`🎁 ${ti} предметов`;
+  document.getElementById('overlayContainer').innerHTML=`<div class="reward-overlay" onclick="if(event.target===this)closeReward()"><div class="reward-box"><h3 style="color:${color};">Промокод активирован!</h3><p style="font-size:20px;color:${color};font-weight:bold;">${code}</p><p style="color:${color};">Редкость: ${rarity}</p><div class="reward-total">${sh}</div><h4>Получено:</h4>${rh}<button class="close-btn" onclick="closeReward()">ОТЛИЧНО!</button></div></div>`;
+}
+function closeReward(){document.getElementById('overlayContainer').innerHTML='';}
+function update(){document.getElementById("money").innerText=money.toLocaleString("ru-RU")+" ₽";saveGame();}
+function work(){money+=Math.floor(Math.random()*5000)+1000;update();}
+function buyItem(name,price){if(money<price)return alert("Недостаточно денег!");money-=price;inventory.push(name);totalSpent+=price;checkPromoDrop();update();}
+function buyBusiness(name){const b=businessList.find(x=>x[0]===name);if(!b)return;if(money<b[1])return alert("Недостаточно денег!");money-=b[1];addBusiness(name,1);totalSpent+=b[1];checkPromoDrop();buildBusinesses();update();}
+function sellBusiness(name){if(!businessesOwned[name]||businessesOwned[name]<=0)return;const b=businessList.find(x=>x[0]===name);if(!b)return;const sp=Math.floor(b[1]*SELL_COMMISSION);if(confirm(`Продать "${name}" за ${sp.toLocaleString("ru-RU")}?`)){money+=sp;businessesOwned[name]--;if(businessesOwned[name]<=0)delete businessesOwned[name];const idx=inventory.indexOf(name);if(idx>-1)inventory.splice(idx,1);buildBusinesses();update();}}
+function sellItem(index){const item=inventory[index];let price=1000000;if(secretMarket[item])price=secretMarket[item];else if(phonePrices[item])price=phonePrices[item];else if(carPrices[item])price=carPrices[item];else if(estatePrices[item])price=estatePrices[item];else if(businessPrices[item])price=businessPrices[item];const sp=Math.floor(price*SELL_COMMISSION);if(confirm(`Продать "${item}" за ${sp.toLocaleString("ru-RU")}?`)){money+=sp;if(businessPrices[item]){businessesOwned[item]--;if(businessesOwned[item]<=0)delete businessesOwned[item];buildBusinesses();}inventory.splice(index,1);update();if(currentCatalog==='inventory')buildInventoryView();}}
+
+function activatePromo(code){
+  const pc=code||document.getElementById("promoInput").value.trim();
+  if(!pc)return alert("Введите код");
+  if(usedPromos.includes(pc))return alert("Уже использован!");
+  
+  const pd=getPromo(pc);
+  if(!pd)return alert("Промокод не найден!");
+  
+  snapshot();pd.action();usedPromos.push(pc);
+  pendingPromos=pendingPromos.filter(p=>p!==pc);
+  if(!code)document.getElementById("promoInput").value="";
+  showReward(pc,pd.rarity);update();
+}
+
+function showPendingPromos(){
+  if(!pendingPromos.length)return;
+  const container=document.getElementById('overlayContainer');
+  let ph=pendingPromos.map(code=>{
+    const p=getPromo(code);if(!p)return'';
+    const u=usedPromos.includes(code),cm={common:'gray',rare:'deepskyblue',legendary:'gold',secret:'red'},c=cm[p.rarity]||'white';
+    return`<div class="promo-item ${u?'used':''}" onclick="${u?'':`activateDropPromo('${code}')`}"><span style="color:${c};font-weight:bold;">${code}</span><span class="badge badge-${p.rarity}">${p.rarity}</span><span style="color:#aaa;font-size:12px;display:block;">${p.description}</span>${u?'<span style="color:green;float:right;">Активирован</span>':''}</div>`;
+  }).join('');
+  const uc=pendingPromos.filter(p=>!usedPromos.includes(p)).length;
+  container.innerHTML=`<div class="overlay" onclick="if(event.target===this)closePromoDrop()"><div class="promo-drop"><h3>Выпавшие промокоды (${pendingPromos.length} шт.)</h3><p style="color:gold;">Неактивированных: ${uc}</p><div class="promo-list">${ph}</div>${uc>0?`<button class="activate-all-btn" onclick="activateAllPromos()">Активировать все (${uc})</button>`:''}<button class="close-btn" onclick="closePromoDrop()">Закрыть</button></div></div>`;
+}
+function activateDropPromo(code){if(usedPromos.includes(code))return;closePromoDrop();activatePromo(code);}
+function activateAllPromos(){
+  const ta=pendingPromos.filter(p=>!usedPromos.includes(p));
+  if(!ta.length)return;
+  snapshot();
+  ta.forEach(code=>{
+    const p=getPromo(code);
+    if(p&&!usedPromos.includes(code)){p.action();usedPromos.push(code);}
+  });
+  pendingPromos=[];closePromoDrop();
+  const rewards=getRewards();
+  if(rewards.length){
+    const container=document.getElementById('overlayContainer');
+    const tm=money-moneyBefore,ti=rewards.filter(r=>r.type!=='money').length;
+    let sh='';if(tm>0)sh+=`💰 +${tm.toLocaleString("ru-RU")} ₽`;if(ti>0)sh+=(sh?' | ':'')+`🎁 ${ti} предметов`;
+    const rh=rewards.map(r=>{const tc=r.type==='money'?'money':r.type==='business'?'business':r.type==='secret'?'secret':'item',em=r.type==='money'?'💰':r.type==='business'?'🏢':r.type==='secret'?'🔴':'🎁';return`<div class="reward-item ${tc}">${em} ${r.text}</div>`;}).join('');
+    container.innerHTML=`<div class="reward-overlay" onclick="if(event.target===this)closeReward()"><div class="reward-box"><h3 style="color:gold;">Все промокоды активированы!</h3><p style="color:gold;">${ta.length} промокодов</p><div class="reward-total">${sh}</div><h4>Получено:</h4>${rh}<button class="close-btn" onclick="closeReward()">ОТЛИЧНО!</button></div></div>`;
+  }
+  update();
+}
+function closePromoDrop(){document.getElementById('overlayContainer').innerHTML='';}
+
+function checkPromoDrop(){
+  if(totalSpent<50000000)return;
+  const dt=Math.floor(totalSpent/50000000),pt=Number(localStorage.getItem("prevThreshold")||0);
+  if(dt<=pt)return;
+  const nd=dt-pt;
+  localStorage.setItem("prevThreshold",dt);
+  
+  for(let i=0;i<nd;i++){
+    const p=generateRandomPromo();
+    if(!usedPromos.includes(p.code)&&!pendingPromos.includes(p.code)){
+      pendingPromos.push(p.code);
+    }
+  }
+  
+  if(pendingPromos.length)showPendingPromos();
+}
+
+function saveGame(){
+  localStorage.setItem("money",money);
+  localStorage.setItem("inventory",JSON.stringify(inventory));
+  localStorage.setItem("usedPromos",JSON.stringify(usedPromos));
+  localStorage.setItem("unlockedCatalogs",JSON.stringify(unlockedCatalogs));
+  localStorage.setItem("businessesOwned",JSON.stringify(businessesOwned));
+  localStorage.setItem("totalSpent",totalSpent);
+  localStorage.setItem("pendingPromos",JSON.stringify(pendingPromos));
+  localStorage.setItem("generatedPromos",JSON.stringify(generatedPromos.slice(-500)));
+  localStorage.setItem("promoIndex",promoIndex);
+}
+function resetGame(){
+  if(confirm("Точно сбросить ВСЁ?")){
+    money=0;inventory=[];usedPromos=[];unlockedCatalogs=[];businessesOwned={};
+    totalSpent=0;pendingPromos=[];generatedPromos=[];promoIndex=0;
+    localStorage.clear();update();buildBusinesses();updateNavigation();location.reload();
+  }
+}
+
+setInterval(()=>{
+  let hb=false;
+  businessList.forEach(b=>{if(businessesOwned[b[0]]&&businessesOwned[b[0]]>0){money+=businessesOwned[b[0]]*b[1];hb=true;}});
+  if(hb)update();
+},60000);
+
+window.addEventListener('DOMContentLoaded',()=>{
+  buildBusinesses();buildPhones();buildCars();buildEstates();buildMarketView();
+  updateNavigation();update();
+});
+</script>
+</body>
+</html>
